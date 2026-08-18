@@ -5,9 +5,19 @@ import { useState, useRef, useCallback, useEffect } from "react";
  */
 interface UseCountdownResult {
   /**
-   * Time left in seconds.
+   * Time left in milliseconds.
    */
-  timeLeft: number;
+  msLeft: number;
+
+  /**
+   * Total duration of the countdown in milliseconds.
+   */
+  totalMs: number;
+
+  /**
+   * Fraction of the countdown already elapsed, from 0 to 1.
+   */
+  progress: number;
 
   /**
    * Whether the countdown is currently running.
@@ -31,7 +41,26 @@ interface UseCountdownResult {
 }
 
 /**
- * useCountdown hook for managing countdown timer logic.
+ * Returns a high-resolution timestamp if available, otherwise falls back to Date.now().
+ * @returns {number} The current timestamp in milliseconds.
+ */
+const now = (): number => {
+  return typeof performance !== "undefined" &&
+    typeof performance.now === "function"
+    ? performance.now()
+    : Date.now();
+};
+
+/**
+ * Interval, in milliseconds, of the fallback ticker. Animation frames are
+ * suspended while the tab is hidden, so a timer keeps the countdown advancing
+ * (throttled by the browser, but still accurate since every tick recomputes
+ * the remaining time from the end timestamp).
+ */
+const FALLBACK_TICK_MS = 200;
+
+/**
+ * useCountdown hook for managing countdown timer logic with millisecond precision.
  *
  * @param {number} initialSeconds - Initial countdown time in seconds.
  * @param {Function} [onFinish] - Optional callback invoked when the countdown reaches zero.
@@ -39,112 +68,153 @@ interface UseCountdownResult {
  */
 const useCountdown = (
   initialSeconds: number,
-  onFinish?: () => void
+  onFinish?: () => void,
 ): UseCountdownResult => {
-  const [timeLeft, setTimeLeft] = useState(initialSeconds);
+  const totalMs = Math.max(0, Math.round(initialSeconds * 1000));
+
+  const [msLeft, setMsLeft] = useState(totalMs);
   const [isRunning, setIsRunning] = useState(false);
-  const intervalRef = useRef<number | null>(null);
+
+  const frameRef = useRef<number | null>(null);
+  const timerRef = useRef<number | null>(null);
   const endTimeRef = useRef<number | null>(null);
+  const msLeftRef = useRef(totalMs);
+  const onFinishRef = useRef(onFinish);
+
+  // Keep the latest callback in a ref so the ticker never calls a stale closure.
+  useEffect(() => {
+    onFinishRef.current = onFinish;
+  });
 
   /**
-   * Returns a high-resolution timestamp if available, otherwise falls back to Date.now().
-   * @returns {number} The current timestamp in milliseconds.
+   * Stores the remaining time in both the ref (read synchronously by the
+   * controls) and the state (read by the UI).
+   *
+   * @param {number} ms - The remaining time in milliseconds.
    */
-  const now = useCallback((): number => {
-    return typeof performance !== "undefined" &&
-      typeof performance.now === "function"
-      ? performance.now()
-      : Date.now();
+  const setRemaining = useCallback((ms: number) => {
+    msLeftRef.current = ms;
+    setMsLeft(ms);
   }, []);
 
   /**
-   * Updates the countdown state based on the remaining time.
-   * Stops the timer if the countdown reaches zero.
+   * Cancels the animation frame loop and the fallback ticker.
    */
-  const update = useCallback(() => {
+  const stopTicking = useCallback(() => {
+    if (frameRef.current !== null) {
+      cancelAnimationFrame(frameRef.current);
+      frameRef.current = null;
+    }
+
+    if (timerRef.current !== null) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+  }, []);
+
+  /**
+   * Recomputes the remaining time from the end timestamp and finishes the
+   * countdown once it reaches zero.
+   *
+   * @returns {boolean} Whether the countdown is still running.
+   */
+  const evaluate = useCallback((): boolean => {
     if (endTimeRef.current === null) {
+      return false;
+    }
+
+    const remaining = Math.max(0, endTimeRef.current - now());
+    setRemaining(remaining);
+
+    if (remaining > 0) {
+      return true;
+    }
+
+    // Cleared before the callback so a re-entrant tick cannot finish twice.
+    endTimeRef.current = null;
+    stopTicking();
+    setIsRunning(false);
+
+    if (onFinishRef.current) {
+      onFinishRef.current();
+    }
+
+    return false;
+  }, [setRemaining, stopTicking]);
+
+  /**
+   * Animation frame loop, used to repaint the remaining time smoothly.
+   */
+  const tick = useCallback(() => {
+    if (!evaluate()) {
       return;
     }
 
-    const msLeft = endTimeRef.current - now();
-    const secondsLeft = Math.max(0, Math.ceil(msLeft / 1000));
-    setTimeLeft(secondsLeft);
-
-    if (msLeft <= 0) {
-      setIsRunning(false);
-      if (intervalRef.current !== null) {
-        clearInterval(intervalRef.current);
-        intervalRef.current = null;
-      }
-
-      if (onFinish) {
-        onFinish();
-      }
-    }
-  }, [now]);
+    frameRef.current = requestAnimationFrame(tick);
+  }, [evaluate]);
 
   /**
    * Starts the countdown timer.
-   * Does nothing if the timer is already running or timeLeft is zero.
+   * Does nothing if the timer is already running or there is no time left.
    */
   const start = useCallback(() => {
-    if (isRunning || timeLeft === 0) {
+    if (endTimeRef.current !== null || msLeftRef.current <= 0) {
       return;
     }
 
+    endTimeRef.current = now() + msLeftRef.current;
     setIsRunning(true);
-    endTimeRef.current = now() + timeLeft * 1000;
 
-    if (intervalRef.current !== null) {
-      clearInterval(intervalRef.current);
-    }
-
-    intervalRef.current = window.setInterval(update, 250);
-  }, [isRunning, timeLeft, now, update]);
+    stopTicking();
+    frameRef.current = requestAnimationFrame(tick);
+    timerRef.current = window.setInterval(evaluate, FALLBACK_TICK_MS);
+  }, [evaluate, stopTicking, tick]);
 
   /**
-   * Pauses the countdown timer.
-   * Does nothing if the timer is not running.
+   * Pauses the countdown timer, keeping the remaining time.
    */
   const pause = useCallback(() => {
-    setIsRunning(false);
-
-    if (intervalRef.current !== null) {
-      clearInterval(intervalRef.current);
-      intervalRef.current = null;
-    }
+    stopTicking();
 
     if (endTimeRef.current !== null) {
-      const msLeft = endTimeRef.current - now();
-      setTimeLeft(Math.max(0, Math.ceil(msLeft / 1000)));
+      setRemaining(Math.max(0, endTimeRef.current - now()));
       endTimeRef.current = null;
     }
-  }, [now]);
+
+    setIsRunning(false);
+  }, [setRemaining, stopTicking]);
 
   /**
    * Resets the countdown timer to the initial time.
    */
   const reset = useCallback(() => {
-    pause();
-    setTimeLeft(initialSeconds);
+    stopTicking();
     endTimeRef.current = null;
-  }, [initialSeconds, pause]);
+    setIsRunning(false);
+    setRemaining(totalMs);
+  }, [setRemaining, stopTicking, totalMs]);
 
-  // Cleanup interval on unmount
+  // Cleanup the tickers on unmount
   useEffect(() => {
     return () => {
-      if (intervalRef.current !== null) {
-        clearInterval(intervalRef.current);
-      }
+      stopTicking();
     };
-  }, []);
+  }, [stopTicking]);
 
-  // Reset the timer when initialSeconds changes
+  // Reset the timer when the duration changes (`reset` is rebuilt with totalMs)
   useEffect(() => {
     reset();
-  }, [initialSeconds, reset]);
+  }, [reset]);
 
-  return { timeLeft, isRunning, start, pause, reset };
+  return {
+    msLeft,
+    totalMs,
+    progress: totalMs > 0 ? (totalMs - msLeft) / totalMs : 0,
+    isRunning,
+    start,
+    pause,
+    reset,
+  };
 };
 
 export default useCountdown;

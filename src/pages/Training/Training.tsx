@@ -5,7 +5,8 @@ import TrainingControls from "./components/TrainingControls";
 
 const Training = () => {
   const {
-    timeLeft,
+    msLeft,
+    totalMs,
     isRunning,
     currentInterval,
     nextInterval,
@@ -21,7 +22,7 @@ const Training = () => {
       </h1>
 
       <div className="flex flex-col items-center gap-4 sm:gap-6 md:gap-8">
-        <Timer timeLeft={timeLeft} />
+        <Timer msLeft={msLeft} totalMs={totalMs} />
 
         <div className="mt-2 w-full text-center sm:mt-4">
           <p className="text-base font-medium text-gray-700 sm:text-lg md:text-xl">
@@ -39,7 +40,7 @@ const Training = () => {
           pause={pause}
           reset={reset}
           isRunning={isRunning}
-          timeLeft={timeLeft}
+          msLeft={msLeft}
         />
       </div>
     </div>
