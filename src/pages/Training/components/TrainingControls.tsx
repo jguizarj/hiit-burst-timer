@@ -23,9 +23,9 @@ interface ControlsProps {
   isRunning: boolean;
 
   /**
-   * Time left in seconds.
+   * Time left in milliseconds.
    */
-  timeLeft: number;
+  msLeft: number;
 }
 
 /**
@@ -37,14 +37,14 @@ const TrainingControls = ({
   pause,
   reset,
   isRunning,
-  timeLeft,
+  msLeft,
 }: ControlsProps) => {
   return (
     <div className="mx-auto mt-4 flex w-full max-w-xs flex-col justify-center gap-3 sm:max-w-sm sm:flex-row sm:gap-4 md:max-w-md">
       <button
         className="rounded bg-green-400 px-4 py-2 text-base font-semibold text-white shadow-md transition-transform duration-200 hover:scale-105 hover:bg-green-500 disabled:cursor-not-allowed disabled:bg-gray-300 sm:px-6 sm:py-3 sm:text-lg"
         onClick={start}
-        disabled={isRunning || timeLeft === 0}
+        disabled={isRunning || msLeft === 0}
       >
         Start
       </button>

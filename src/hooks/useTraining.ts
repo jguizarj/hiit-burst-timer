@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import useCountdown from "./useCountdown";
 import type { HiitInterval } from "../types/hiitInterval";
 import type { Training } from "../types/training";
@@ -8,9 +8,19 @@ import type { Training } from "../types/training";
  */
 interface UseTrainingCountdownResult {
   /**
-   * Time left in the current interval in seconds.
+   * Time left in the current interval in milliseconds.
    */
-  timeLeft: number;
+  msLeft: number;
+
+  /**
+   * Duration of the current interval in milliseconds.
+   */
+  totalMs: number;
+
+  /**
+   * Fraction of the current interval already elapsed, from 0 to 1.
+   */
+  progress: number;
 
   /**
    * Whether the training is currently running.
@@ -53,6 +63,10 @@ const useTraining = (training: Training): UseTrainingCountdownResult => {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isRunning, setIsRunning] = useState(false);
 
+  // Mirrors `isRunning` so the interval transition can read it without
+  // re-running its effect (and restarting the countdown) on every pause.
+  const isRunningRef = useRef(false);
+
   // Get the current and next interval
   const currentInterval = training.intervals[currentIndex] || null;
   const nextInterval = training.intervals[currentIndex + 1] || null;
@@ -63,6 +77,7 @@ const useTraining = (training: Training): UseTrainingCountdownResult => {
    */
   const handleIntervalFinish = useCallback(() => {
     if (currentIndex >= training.intervals.length - 1) {
+      isRunningRef.current = false;
       setIsRunning(false);
       return;
     }
@@ -72,68 +87,72 @@ const useTraining = (training: Training): UseTrainingCountdownResult => {
 
   // Countdown timer logic for the current interval
   const {
-    timeLeft,
+    msLeft,
+    totalMs,
+    progress,
     start: startCountdown,
     pause: pauseCountdown,
     reset: resetCountdown,
   } = useCountdown(
     currentInterval?.intervalDuration || 0,
-    handleIntervalFinish
+    handleIntervalFinish,
   );
 
   /**
    * Starts the training session.
    */
   const startTraining = useCallback(() => {
-    if (!isRunning) {
-      setIsRunning(true);
-      startCountdown();
+    if (isRunning) {
+      return;
     }
+
+    isRunningRef.current = true;
+    setIsRunning(true);
+    startCountdown();
   }, [isRunning, startCountdown]);
 
   /**
    * Pauses the training session.
    */
   const pauseTraining = useCallback(() => {
-    if (isRunning) {
-      setIsRunning(false);
-      pauseCountdown();
+    if (!isRunning) {
+      return;
     }
+
+    isRunningRef.current = false;
+    setIsRunning(false);
+    pauseCountdown();
   }, [isRunning, pauseCountdown]);
 
   /**
    * Resets the training session to the initial state.
    */
   const resetTraining = useCallback(() => {
+    isRunningRef.current = false;
     setIsRunning(false);
     setCurrentIndex(0);
     resetCountdown();
   }, [resetCountdown]);
 
-  // Reset the countdown when the current interval changes
+  // Load the new interval into the countdown and chain it while training runs
   useEffect(() => {
     resetCountdown();
-  }, [currentInterval, resetCountdown]);
 
-  // Start the countdown for the new interval if training is running
-  useEffect(() => {
-    if (
-      isRunning &&
-      currentInterval &&
-      timeLeft === currentInterval.intervalDuration
-    ) {
+    if (isRunningRef.current) {
       startCountdown();
     }
-  }, [isRunning, timeLeft, currentInterval, startCountdown]);
+  }, [currentIndex, resetCountdown, startCountdown]);
 
   return {
-    timeLeft,
+    msLeft,
+    totalMs,
+    progress,
     isRunning,
     currentInterval,
     nextInterval,
-    startTraining: startTraining,
-    pauseTraining: pauseTraining,
-    resetTraining: resetTraining,
+    startTraining,
+    pauseTraining,
+    resetTraining,
   };
 };
 
